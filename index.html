@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Focus Heatmap — Productivity Tracker</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --text-dim: #8b949e;
+    --accent: #58a6ff;
+    --accent-glow: rgba(88,166,255,0.15);
+    --green: #3fb950;
+    --yellow: #d29922;
+    --orange: #db6d28;
+    --red: #f85149;
+    --level-0: #161b22;
+    --level-1: #0e4429;
+    --level-2: #006d32;
+    --level-3: #26a641;
+    --level-4: #39d353;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  .container { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
+  header { text-align: center; margin-bottom: 32px; }
+  header h1 { font-size: 28px; font-weight: 700; margin-bottom: 6px; }
+  header h1 span { color: var(--accent); }
+  header p { color: var(--text-dim); font-size: 14px; }
+
+  /* Stats bar */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+    margin-bottom: 28px;
+  }
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    text-align: center;
+  }
+  .stat-card .value { font-size: 26px; font-weight: 700; color: var(--accent); }
+  .stat-card .label { font-size: 12px; color: var(--text-dim); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+
+  /* Heatmap */
+  .heatmap-wrapper {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 24px;
+    overflow-x: auto;
+  }
+  .heatmap-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+  .heatmap-header h2 { font-size: 16px; font-weight: 600; }
+  .year-selector { display: flex; gap: 6px; }
+  .year-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    padding: 4px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.2s;
+  }
+  .year-btn.active, .year-btn:hover {
+    background: var(--accent-glow);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .heatmap { display: flex; gap: 3px; }
+  .heatmap-col { display: flex; flex-direction: column; gap: 3px; }
+  .heatmap-cell {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: transform 0.15s, box-shadow 0.15s;
+    position: relative;
+  }
+  .heatmap-cell:hover {
+    transform: scale(1.4);
+    box-shadow: 0 0 8px rgba(88,166,255,0.4);
+    z-index: 2;
+  }
+  .heatmap-cell.level-0 { background: var(--level-0); border: 1px solid var(--border); }
+  .heatmap-cell.level-1 { background: var(--level-1); }
+  .heatmap-cell.level-2 { background: var(--level-2); }
+  .heatmap-cell.level-3 { background: var(--level-3); }
+  .heatmap-cell.level-4 { background: var(--level-4); }
+
+  .month-labels {
+    display: flex;
+    gap: 0;
+    margin-bottom: 4px;
+    padding-left: 0;
+  }
+  .month-label {
+    font-size: 11px;
+    color: var(--text-dim);
+    position: absolute;
+  }
+  .heatmap-scroll { position: relative; }
+
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 12px;
+    justify-content: flex-end;
+  }
+  .legend span { font-size: 11px; color: var(--text-dim); }
+  .legend-cell { width: 12px; height: 12px; border-radius: 2px; }
+
+  /* Tooltip */
+  .tooltip {
+    display: none;
+    position: fixed;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 100;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    white-space: nowrap;
+  }
+  .tooltip .date { font-weight: 600; margin-bottom: 2px; }
+  .tooltip .detail { color: var(--text-dim); }
+
+  /* Log form */
+  .log-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .log-section h2 { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+  .form-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .form-group { flex: 1; min-width: 150px; }
+  .form-group label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
+  .form-group input, .form-group select {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .form-group input:focus, .form-group select:focus { border-color: var(--accent); }
+  .btn {
+    background: var(--green);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 10px 24px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+  .btn:hover { opacity: 0.85; }
+  .btn-danger { background: transparent; border: 1px solid var(--red); color: var(--red); padding: 6px 14px; font-size: 12px; }
+  .btn-danger:hover { background: rgba(248,81,73,0.1); }
+
+  /* Session log */
+  .session-log {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .session-log h2 { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+  .session-list { max-height: 300px; overflow-y: auto; }
+  .session-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .session-item:last-child { border-bottom: none; }
+  .session-item .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    margin-left: 8px;
+  }
+  .tag.work { background: rgba(88,166,255,0.15); color: var(--accent); }
+  .tag.study { background: rgba(63,185,80,0.15); color: var(--green); }
+  .tag.exercise { background: rgba(210,153,34,0.15); color: var(--yellow); }
+  .tag.reading { background: rgba(219,109,40,0.15); color: var(--orange); }
+  .tag.other { background: rgba(248,81,73,0.15); color: var(--red); }
+  .session-item .duration { color: var(--text-dim); margin-left: 8px; }
+  .empty-state { text-align: center; color: var(--text-dim); padding: 24px; font-size: 14px; }
+
+  /* Streak */
+  .streak-fire { display: inline-block; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.2); } }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    background: var(--surface);
+    border: 1px solid var(--green);
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 13px;
+    color: var(--green);
+    transform: translateY(100px);
+    opacity: 0;
+    transition: all 0.3s;
+    z-index: 200;
+  }
+  .toast.show { transform: translateY(0); opacity: 1; }
+
+  /* Responsive */
+  @media (max-width: 600px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .heatmap-cell { width: 10px; height: 10px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>🔥 Focus <span>Heatmap</span></h1>
+    <p>Track your daily focus sessions. Build streaks. See your productivity patterns.</p>
+  </header>
+
+  <!-- Stats -->
+  <div class="stats">
+    <div class="stat-card">
+      <div class="value" id="totalSessions">0</div>
+      <div class="label">Sessions</div>
+    </div>
+    <div class="stat-card">
+      <div class="value" id="totalHours">0h</div>
+      <div class="label">Total Focus</div>
+    </div>
+    <div class="stat-card">
+      <div class="value" id="currentStreak">0</div>
+      <div class="label">🔥 Streak</div>
+    </div>
+    <div class="stat-card">
+      <div class="value" id="longestStreak">0</div>
+      <div class="label">Best Streak</div>
+    </div>
+    <div class="stat-card">
+      <div class="value" id="avgDaily">0m</div>
+      <div class="label">Daily Avg</div>
+    </div>
+  </div>
+
+  <!-- Heatmap -->
+  <div class="heatmap-wrapper">
+    <div class="heatmap-header">
+      <h2>📊 Activity Heatmap</h2>
+      <div class="year-selector" id="yearSelector"></div>
+    </div>
+    <div class="heatmap-scroll">
+      <div id="monthLabels" class="month-labels"></div>
+      <div class="heatmap" id="heatmap"></div>
+    </div>
+    <div class="legend">
+      <span>Less</span>
+      <div class="legend-cell level-0" style="background:var(--level-0);border:1px solid var(--border)"></div>
+      <div class="legend-cell" style="background:var(--level-1)"></div>
+      <div class="legend-cell" style="background:var(--level-2)"></div>
+      <div class="legend-cell" style="background:var(--level-3)"></div>
+      <div class="legend-cell" style="background:var(--level-4)"></div>
+      <span>More</span>
+    </div>
+  </div>
+
+  <!-- Log form -->
+  <div class="log-section">
+    <h2>➕ Log Focus Session</h2>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Date</label>
+        <input type="date" id="logDate">
+      </div>
+      <div class="form-group">
+        <label>Category</label>
+        <select id="logCategory">
+          <option value="work">💼 Work</option>
+          <option value="study">📚 Study</option>
+          <option value="exercise">🏋️ Exercise</option>
+          <option value="reading">📖 Reading</option>
+          <option value="other">✨ Other</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Duration (minutes)</label>
+        <input type="number" id="logDuration" min="1" max="720" value="25" placeholder="25">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label>Note (optional)</label>
+        <input type="text" id="logNote" placeholder="What did you work on?">
+      </div>
+      <div class="form-group" style="display:flex;align-items:flex-end">
+        <button class="btn" onclick="addSession()">Log Session</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Session log -->
+  <div class="session-log">
+    <h2>📋 Recent Sessions <button class="btn-danger" onclick="clearAll()" style="float:right">Clear All</button></h2>
+    <div class="session-list" id="sessionList"></div>
+  </div>
+</div>
+
+<!-- Tooltip -->
+<div class="tooltip" id="tooltip">
+  <div class="date"></div>
+  <div class="detail"></div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ── Data ──
+const STORAGE_KEY = 'focus-heatmap-sessions';
+let sessions = [];
+try { sessions = JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch(e) { sessions = []; }
+let currentYear = new Date().getFullYear();
+
+// ── Helpers ──
+function save() { localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions)); }
+function formatDate(d) { return d.toISOString().split('T')[0]; }
+function parseDate(s) { return new Date(s + 'T12:00:00'); }
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ── Stats ──
+function calcStats() {
+  const total = sessions.length;
+  const mins = sessions.reduce((a,s) => a + s.duration, 0);
+  const hours = (mins / 60).toFixed(1);
+
+  // Streaks
+  const dates = [...new Set(sessions.map(s => s.date))].sort().reverse();
+  let currentStreak = 0;
+  let check = new Date();
+  // Allow today or yesterday to start streak
+  const todayStr = formatDate(check);
+  const yesterday = new Date(check); yesterday.setDate(yesterday.getDate()-1);
+  const yestStr = formatDate(yesterday);
+  if (!dates.includes(todayStr) && !dates.includes(yestStr)) {
+    currentStreak = 0;
+  } else {
+    let d = new Date(check);
+    if (!dates.includes(todayStr)) { d.setDate(d.getDate()-1); }
+    while (dates.includes(formatDate(d))) {
+      currentStreak++;
+      d.setDate(d.getDate()-1);
+    }
+  }
+
+  // Longest streak
+  const sorted = [...new Set(sessions.map(s => s.date))].sort();
+  let longest = 0, run = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    if (i === 0) { run = 1; }
+    else {
+      const diff = (parseDate(sorted[i]) - parseDate(sorted[i-1])) / 86400000;
+      run = diff === 1 ? run + 1 : 1;
+    }
+    longest = Math.max(longest, run);
+  }
+
+  // Daily avg
+  const uniqueDays = new Set(sessions.map(s => s.date)).size || 1;
+  const avg = Math.round(mins / uniqueDays);
+
+  document.getElementById('totalSessions').textContent = total;
+  document.getElementById('totalHours').textContent = hours + 'h';
+  document.getElementById('currentStreak').textContent = currentStreak;
+  document.getElementById('longestStreak').textContent = longest;
+  document.getElementById('avgDaily').textContent = avg + 'm';
+}
+
+// ── Heatmap ──
+function getLevel(mins) {
+  if (mins === 0) return 0;
+  if (mins <= 30) return 1;
+  if (mins <= 60) return 2;
+  if (mins <= 120) return 3;
+  return 4;
+}
+
+function getMinutesForDate(dateStr) {
+  return sessions.filter(s => s.date === dateStr).reduce((a,s) => a + s.duration, 0);
+}
+
+function renderHeatmap() {
+  const heatmap = document.getElementById('heatmap');
+  heatmap.innerHTML = '';
+  const year = currentYear;
+
+  // Generate all weeks (columns) for the year
+  const weeks = [];
+  // Start from the first Sunday on or before Jan 1
+  const jan1 = new Date(year, 0, 1);
+  const startDay = jan1.getDay(); // 0=Sun
+  const startDate = new Date(year, 0, 1 - startDay);
+
+  const today = new Date();
+  const totalDays = (today - startDate) / 86400000;
+
+  // We'll generate ~53 weeks
+  for (let w = 0; w < 53; w++) {
+    const col = document.createElement('div');
+    col.className = 'heatmap-col';
+    for (let d = 0; d < 7; d++) {
+      const dayIndex = w * 7 + d;
+      const cellDate = new Date(startDate);
+      cellDate.setDate(cellDate.getDate() + dayIndex);
+      const dateStr = formatDate(cellDate);
+      const cell = document.createElement('div');
+      cell.className = 'heatmap-cell';
+
+      if (cellDate.getFullYear() === year && cellDate <= today) {
+        const mins = getMinutesForDate(dateStr);
+        const lvl = getLevel(mins);
+        cell.classList.add('level-' + lvl);
+        cell.dataset.date = dateStr;
+        cell.dataset.mins = mins;
+
+        cell.addEventListener('mouseenter', (e) => showTooltip(e, dateStr, mins));
+        cell.addEventListener('mouseleave', hideTooltip);
+        cell.addEventListener('click', () => {
+          document.getElementById('logDate').value = dateStr;
+          document.getElementById('logDuration').focus();
+        });
+      } else if (cellDate > today) {
+        cell.style.opacity = '0.2';
+        cell.style.background = 'transparent';
+      } else {
+        cell.style.opacity = '0.3';
+        cell.className = 'heatmap-cell level-0';
+      }
+      col.appendChild(cell);
+    }
+    heatmap.appendChild(col);
+  }
+
+  // Month labels
+  renderMonthLabels(startDate);
+}
+
+function renderMonthLabels(startDate) {
+  const container = document.getElementById('monthLabels');
+  container.innerHTML = '';
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const year = currentYear;
+  let lastMonth = -1;
+  // Calculate positions based on weeks
+  for (let m = 0; m < 12; m++) {
+    const firstOfMonth = new Date(year, m, 1);
+    const daysSinceStart = Math.floor((firstOfMonth - startDate) / 86400000);
+    const weekIndex = Math.floor(daysSinceStart / 7);
+    const label = document.createElement('span');
+    label.className = 'month-label';
+    label.textContent = months[m];
+    label.style.position = 'absolute';
+    label.style.left = (weekIndex * 17) + 'px';
+    container.appendChild(label);
+  }
+  container.style.height = '16px';
+  container.style.position = 'relative';
+}
+
+// Year selector
+function renderYearSelector() {
+  const container = document.getElementById('yearSelector');
+  container.innerHTML = '';
+  const years = [2024, 2025, 2026];
+  years.forEach(y => {
+    const btn = document.createElement('button');
+    btn.className = 'year-btn' + (y === currentYear ? ' active' : '');
+    btn.textContent = y;
+    btn.onclick = () => { currentYear = y; renderYearSelector(); renderHeatmap(); };
+    container.appendChild(btn);
+  });
+}
+
+// ── Tooltip ──
+function showTooltip(e, dateStr, mins) {
+  const tt = document.getElementById('tooltip');
+  const d = parseDate(dateStr);
+  const dayName = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const catBreakdown = {};
+  sessions.filter(s => s.date === dateStr).forEach(s => {
+    catBreakdown[s.category] = (catBreakdown[s.category] || 0) + s.duration;
+  });
+  let detail = mins === 0 ? 'No sessions' : `${mins}m focused`;
+  if (mins > 0) {
+    const parts = Object.entries(catBreakdown).map(([c, m]) => `${c}: ${m}m`).join(', ');
+    detail += ` (${parts})`;
+  }
+  tt.querySelector('.date').textContent = dayName;
+  tt.querySelector('.detail').textContent = detail;
+  tt.style.display = 'block';
+  tt.style.left = (e.clientX + 12) + 'px';
+  tt.style.top = (e.clientY - 40) + 'px';
+}
+function hideTooltip() { document.getElementById('tooltip').style.display = 'none'; }
+
+// ── Session log ──
+function renderSessionList() {
+  const list = document.getElementById('sessionList');
+  if (sessions.length === 0) {
+    list.innerHTML = '<div class="empty-state">No sessions yet. Log your first focus session above! 🚀</div>';
+    return;
+  }
+  const sorted = [...sessions].sort((a,b) => b.date.localeCompare(a.date) || b.id - a.id);
+  list.innerHTML = sorted.slice(0, 50).map(s => {
+    const d = parseDate(s.date);
+    const dateLabel = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return `<div class="session-item">
+      <div>
+        <strong>${dateLabel}</strong>
+        <span class="tag ${s.category}">${s.category}</span>
+        ${s.note ? '<span style="color:var(--text-dim);margin-left:6px">' + escapeHtml(s.note) + '</span>' : ''}
+      </div>
+      <div>
+        <span class="duration">${s.duration}m</span>
+        <button class="btn-danger" onclick="deleteSession(${s.id})" style="margin-left:8px;padding:3px 8px;font-size:11px">✕</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+// ── CRUD ──
+function addSession() {
+  const date = document.getElementById('logDate').value;
+  const category = document.getElementById('logCategory').value;
+  const duration = parseInt(document.getElementById('logDuration').value) || 0;
+  const note = document.getElementById('logNote').value.trim();
+  if (!date) { showToast('⚠️ Please select a date'); return; }
+  if (duration <= 0) { showToast('⚠️ Duration must be > 0'); return; }
+  sessions.push({ id: Date.now(), date, category, duration, note });
+  save();
+  document.getElementById('logNote').value = '';
+  refresh();
+  showToast('✅ Session logged!');
+}
+
+function deleteSession(id) {
+  sessions = sessions.filter(s => s.id !== id);
+  save();
+  refresh();
+  showToast('🗑️ Session deleted');
+}
+
+function clearAll() {
+  if (!confirm('Delete ALL sessions? This cannot be undone.')) return;
+  sessions = [];
+  save();
+  refresh();
+  showToast('🗑️ All sessions cleared');
+}
+
+function refresh() {
+  calcStats();
+  renderHeatmap();
+  renderSessionList();
+}
+
+// ── Init ──
+document.getElementById('logDate').value = formatDate(new Date());
+renderYearSelector();
+renderHeatmap();
+renderSessionList();
+calcStats();
+</script>
+</body>
+</html>
